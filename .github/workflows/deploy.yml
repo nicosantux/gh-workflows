@@ -1,0 +1,72 @@
+# Builds the caller repo's Dockerfile, pushes it to GHCR and triggers a Dokploy redeploy over Tailscale.
+#
+# The caller repo needs the repository secrets TS_CLIENT_ID, TS_AUDIENCE (its own Tailscale
+# OIDC credential) and DOKPLOY_API_KEY, passed with `secrets: inherit`, and must grant
+# id-token: write. Repository secrets instead of an environment because GitHub Free has
+# no environments on private repos.
+name: deploy
+
+on:
+  workflow_call:
+    inputs:
+      vps-host:
+        description: VPS MagicDNS name or Tailscale IP, e.g. my-vps.tailnet-name.ts.net
+        type: string
+        required: true
+      application-id:
+        description: Dokploy applicationId to redeploy
+        type: string
+        required: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    concurrency: deploy-${{ github.repository }}
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build and push image
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker build \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            -t "$image:latest" -t "$image:$GITHUB_SHA" .
+          docker push --all-tags "$image"
+
+      - uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ secrets.TS_CLIENT_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+          tags: tag:ci
+          ping: ${{ inputs.vps-host }}
+
+      - name: Trigger Dokploy deploy
+        env:
+          VPS_HOST: ${{ inputs.vps-host }}
+          DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
+          APPLICATION_ID: ${{ inputs.application-id }}
+        run: |
+          curl --fail-with-body -sS -X POST "http://$VPS_HOST:3000/api/application.deploy" \
+            -H "x-api-key: $DOKPLOY_API_KEY" \
+            -H "Content-Type: application/json" \
+            -d "{\"applicationId\": \"$APPLICATION_ID\"}"
+
+      - name: Delete old image versions
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          KEEP: 10
+        run: |
+          name="${GITHUB_REPOSITORY#*/}"
+          # shortcut: assumes the repo owner is a personal account, switch /users/ to /orgs/ for an organization.
+          versions="/users/$GITHUB_REPOSITORY_OWNER/packages/container/${name,,}/versions"
+          gh api --paginate "$versions" --jq '.[] | [.created_at, .id] | @tsv' \
+            | sort -r | tail -n +"$((KEEP + 1))" | cut -f2 \
+            | xargs -r -I{} gh api -X DELETE "$versions/{}"
