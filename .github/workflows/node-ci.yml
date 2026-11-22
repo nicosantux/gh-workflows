@@ -1,0 +1,129 @@
+# Format, lint, typecheck, build and test with whichever package manager the caller repo uses.
+# Each *-script input names a package.json script; an empty value skips it.
+name: Node CI
+
+on:
+  workflow_call:
+    inputs:
+      package-manager:
+        description: npm, pnpm, yarn or bun. Detected from the lockfile when empty.
+        type: string
+        default: ''
+      node-version-file:
+        description: File with the Node version, e.g. .node-version or .nvmrc
+        type: string
+        default: .node-version
+      format-script:
+        type: string
+        default: format
+      lint-script:
+        type: string
+        default: lint
+      typecheck-script:
+        type: string
+        default: typecheck
+      build-script:
+        type: string
+        default: build
+      test-script:
+        type: string
+        default: test
+
+jobs:
+  format:
+    name: Format
+    if: inputs.format-script != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup
+        id: setup
+        # shortcut: pinned to the moving v1 tag, not to the caller's ref of this workflow. Move v1 on every release.
+        uses: nicosantux/gh-workflows/.github/actions/setup@v1
+        with:
+          package-manager: ${{ inputs.package-manager }}
+          node-version-file: ${{ inputs.node-version-file }}
+
+      - name: Run format
+        env:
+          PM: ${{ steps.setup.outputs.pm }}
+          SCRIPT: ${{ inputs.format-script }}
+        run: $PM run "$SCRIPT"
+
+  lint:
+    name: Lint
+    if: inputs.lint-script != '' || inputs.typecheck-script != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup
+        id: setup
+        # shortcut: pinned to the moving v1 tag, not to the caller's ref of this workflow. Move v1 on every release.
+        uses: nicosantux/gh-workflows/.github/actions/setup@v1
+        with:
+          package-manager: ${{ inputs.package-manager }}
+          node-version-file: ${{ inputs.node-version-file }}
+
+      - name: Run lint
+        if: inputs.lint-script != ''
+        env:
+          PM: ${{ steps.setup.outputs.pm }}
+          SCRIPT: ${{ inputs.lint-script }}
+        run: $PM run "$SCRIPT"
+
+      - name: Typecheck
+        if: inputs.typecheck-script != ''
+        env:
+          PM: ${{ steps.setup.outputs.pm }}
+          SCRIPT: ${{ inputs.typecheck-script }}
+        run: $PM run "$SCRIPT"
+
+  build:
+    name: Build
+    needs: [lint, format]
+    # Runs when lint or format were skipped, not when they failed.
+    if: ${{ !failure() && !cancelled() && inputs.build-script != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup
+        id: setup
+        # shortcut: pinned to the moving v1 tag, not to the caller's ref of this workflow. Move v1 on every release.
+        uses: nicosantux/gh-workflows/.github/actions/setup@v1
+        with:
+          package-manager: ${{ inputs.package-manager }}
+          node-version-file: ${{ inputs.node-version-file }}
+
+      - name: Build project
+        env:
+          PM: ${{ steps.setup.outputs.pm }}
+          SCRIPT: ${{ inputs.build-script }}
+        run: $PM run "$SCRIPT"
+
+  test:
+    name: Test
+    if: inputs.test-script != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup
+        id: setup
+        # shortcut: pinned to the moving v1 tag, not to the caller's ref of this workflow. Move v1 on every release.
+        uses: nicosantux/gh-workflows/.github/actions/setup@v1
+        with:
+          package-manager: ${{ inputs.package-manager }}
+          node-version-file: ${{ inputs.node-version-file }}
+
+      - name: Run tests
+        env:
+          PM: ${{ steps.setup.outputs.pm }}
+          SCRIPT: ${{ inputs.test-script }}
+        run: $PM run "$SCRIPT"
