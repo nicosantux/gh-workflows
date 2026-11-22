@@ -1,0 +1,58 @@
+name: Setup Node project
+description: Installs Node and the repo's package manager, restores its cache and installs dependencies.
+
+inputs:
+  package-manager:
+    description: npm, pnpm, yarn or bun. Detected from the lockfile when empty.
+    default: ''
+  node-version-file:
+    description: File with the Node version, e.g. .node-version or .nvmrc
+    default: .node-version
+
+outputs:
+  pm:
+    description: The package manager in use
+    value: ${{ steps.detect.outputs.pm }}
+
+runs:
+  using: composite
+  steps:
+    - id: detect
+      shell: bash
+      env:
+        PM: ${{ inputs.package-manager }}
+      run: |
+        if [ -z "$PM" ]; then
+          if [ -f pnpm-lock.yaml ]; then PM=pnpm
+          elif [ -f yarn.lock ]; then PM=yarn
+          elif [ -f bun.lock ] || [ -f bun.lockb ]; then PM=bun
+          else PM=npm; fi
+        fi
+        case "$PM" in npm|pnpm|yarn|bun) ;; *) echo "::error::Unsupported package manager: $PM"; exit 1 ;; esac
+        echo "pm=$PM" >> "$GITHUB_OUTPUT"
+
+    # Versions come from the packageManager field in package.json.
+    - if: steps.detect.outputs.pm == 'pnpm'
+      uses: pnpm/action-setup@v6
+    # Node 25+ no longer ships corepack.
+    - if: steps.detect.outputs.pm == 'yarn'
+      shell: bash
+      run: npm install -g corepack && corepack enable
+    - if: steps.detect.outputs.pm == 'bun'
+      uses: oven-sh/setup-bun@v2
+
+    - uses: actions/setup-node@v7
+      with:
+        node-version-file: ${{ inputs.node-version-file }}
+        cache: ${{ steps.detect.outputs.pm != 'bun' && steps.detect.outputs.pm || '' }}
+
+    - shell: bash
+      env:
+        PM: ${{ steps.detect.outputs.pm }}
+      run: |
+        case "$PM" in
+          pnpm) pnpm install --frozen-lockfile --strict-peer-dependencies ;;
+          yarn) if [[ "$(yarn --version)" == 1.* ]]; then yarn install --frozen-lockfile; else yarn install --immutable; fi ;;
+          bun) bun install --frozen-lockfile ;;
+          npm) npm ci ;;
+        esac
