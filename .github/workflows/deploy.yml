@@ -4,6 +4,10 @@
 # OIDC credential) and DOKPLOY_API_KEY, passed with `secrets: inherit`, and must grant
 # id-token: write. Repository secrets instead of an environment because GitHub Free has
 # no environments on private repos.
+#
+# Build-time public variables (VITE_*, NEXT_PUBLIC_*, PUBLIC_*) come from the caller's GitHub
+# Variables via `vars: ${{ toJSON(vars) }}` and are passed as --build-arg. The Dockerfile
+# must declare each one with ARG. Never put secrets in GitHub Variables: they end up in the bundle.
 name: deploy
 
 on:
@@ -17,6 +21,10 @@ on:
         description: Dokploy applicationId to redeploy
         type: string
         required: true
+      vars:
+        description: JSON object of build args, usually toJSON(vars)
+        type: string
+        default: '{}'
 
 jobs:
   deploy:
@@ -32,10 +40,15 @@ jobs:
       - name: Build and push image
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUILD_VARS: ${{ inputs.vars }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          jq -e 'type == "object"' <<<"$BUILD_VARS" >/dev/null || { echo "::error::vars must be a JSON object"; exit 1; }
+          build_args=()
+          while IFS= read -r -d '' kv; do build_args+=(--build-arg "$kv"); done \
+            < <(jq -j 'to_entries[] | "\(.key)=\(.value)\u0000"' <<<"$BUILD_VARS")
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker build \
+          docker build "${build_args[@]}" \
             --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
             -t "$image:latest" -t "$image:$GITHUB_SHA" .
           docker push --all-tags "$image"

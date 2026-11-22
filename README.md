@@ -169,6 +169,8 @@ jobs:
 
 Secrets `TS_CLIENT_ID`, `TS_AUDIENCE` and `DOKPLOY_API_KEY` go in the app repo. The `app-wizard.sh` script in `vps-configuration` sets them and writes this file.
 
+Every GitHub Variable of the app repo is passed to `docker build` as `--build-arg`. Use them only for public build-time values (`VITE_*`, `NEXT_PUBLIC_*`, `PUBLIC_*`) and declare each one with `ARG` in the Dockerfile before the build step; undeclared ones are ignored. Runtime variables and secrets go in Dokploy > Environment.
+
 ```yaml
 name: deploy
 
@@ -182,6 +184,7 @@ jobs:
     with:
       vps-host: <vps-magicdns-name>
       application-id: <dokploy-application-id>
+      vars: ${{ toJSON(vars) }}
     permissions:
       contents: read
       packages: write
