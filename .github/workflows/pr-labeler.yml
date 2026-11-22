@@ -1,0 +1,13 @@
+# Reads the caller repo's .github/labeler.yml. Call it from a pull_request_target workflow so fork PRs get labels too.
+name: 'Pull Request Labeler'
+
+on: workflow_call
+
+jobs:
+  labeler:
+    permissions:
+      contents: read
+      pull-requests: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/labeler@v7
