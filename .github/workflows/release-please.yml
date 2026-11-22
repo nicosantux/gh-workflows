@@ -1,0 +1,36 @@
+# Opens and merges release PRs. Publishing stays in the caller, which reads the outputs.
+name: Release Please
+
+on:
+  workflow_call:
+    inputs:
+      config-file:
+        type: string
+        default: release-please-config.json
+      manifest-file:
+        type: string
+        default: .release-please-manifest.json
+    outputs:
+      releases-created:
+        description: "'true' when at least one release was created"
+        value: ${{ jobs.release-please.outputs.releases-created }}
+      release:
+        description: "Every release-please-action output as JSON, e.g. fromJSON(needs.<job>.outputs.release)['packages/cli--release_created']"
+        value: ${{ jobs.release-please.outputs.release }}
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      releases-created: ${{ steps.release.outputs.releases_created }}
+      release: ${{ toJSON(steps.release.outputs) }}
+    steps:
+      - uses: googleapis/release-please-action@v5
+        id: release
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          config-file: ${{ inputs.config-file }}
+          manifest-file: ${{ inputs.manifest-file }}
